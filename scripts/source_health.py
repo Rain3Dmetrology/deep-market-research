@@ -10,6 +10,7 @@ URLs use $ENV_VAR placeholders and all logging redacts query/key material.
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -558,13 +559,74 @@ def check_consistency(registry_path=None, out_path=None, repo_root=None):
 
 # --- CLI --------------------------------------------------------------------
 
+def _exa_request(conn, token):
+    conn.request("POST", "/search", body=json.dumps({
+        "query": "Open3D point cloud documentation",
+        "type": "lite",
+        "numResults": 1,
+    }), headers={"Content-Type": "application/json", "x-api-key": token})
+    response = conn.getresponse()
+    if response.status != 200:
+        if response.status == 401:
+            return "AUTH_REJECTED_401", 1
+        if response.status == 403:
+            return "ACCESS_DENIED_403", 1
+        if response.status == 429:
+            return "RATE_OR_QUOTA_LIMIT_429", 1
+        return "HTTP_%d" % response.status, 1
+    body = response.read(1048577)
+    if len(body) > 1048576:
+        return "RESPONSE_TOO_LARGE", 1
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        return "UNEXPECTED_RESPONSE", 1
+    results = data.get("results")
+    if not isinstance(results, list) or not results:
+        return "EMPTY_OR_INVALID_RESULTS", 1
+    if not any(isinstance(item, dict) and isinstance(item.get("url"), str)
+               and item["url"].startswith(("https://", "http://")) for item in results):
+        return "EMPTY_OR_INVALID_RESULTS", 1
+    return "EXA_SMOKE_PASS", 0
+
+
+def exa_smoke():
+    """Explicit one-request paid probe, never part of regular source health.
+    Consumes only the application's injected EXA_API_KEY. No vault access.
+    Never emits the response body, headers, request credential, or exception text.
+    """
+    token = os.environ.get("EXA_API_KEY")
+    if not token:
+        return "MISSING_CREDENTIAL", 2
+    conn = None
+    try:
+        conn = http.client.HTTPSConnection("api.exa.ai", timeout=15)
+        outcome = _exa_request(conn, token)
+    except (ValueError, UnicodeError):
+        outcome = ("INVALID_RESPONSE_OR_INPUT", 1)
+    except Exception:
+        outcome = ("TRANSPORT_OR_PROTOCOL_ERROR", 1)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                outcome = ("CONNECTION_CLEANUP_ERROR", 1)
+    return outcome
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="dmr source health monitor")
     parser.add_argument("--registry", default=DEFAULT_REGISTRY,
                         help="path to sources.registry.yaml")
     parser.add_argument("--out", default="parity_report.json",
                         help="path to write the parity report JSON")
+    parser.add_argument("--exa-smoke", action="store_true",
+                        help="explicitly run one Exa Lite search (may incur usage charges)")
     args = parser.parse_args(argv)
+    if args.exa_smoke:
+        status, code = exa_smoke()
+        print(status)
+        return code
 
     registry = _load_registry(args.registry)
 
