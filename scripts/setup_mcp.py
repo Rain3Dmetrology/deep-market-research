@@ -13,7 +13,7 @@ setup_mcp.py — 生成本机 ~/.workbuddy/mcp.json (从 OneDrive 桌面 key 文
 
 用法：
   python setup_mcp.py                         # 探测 Desktop，生成并写 ~/.workbuddy/mcp.json
-  python setup_mcp.py --dry-run              # 只打印将生成的配置，不写文件
+  python setup_mcp.py --dry-run              # 仅预览文件存在状态，不读取密钥内容
   python setup_mcp.py --desktop ~/OneDrive/Desktop
   python setup_mcp.py --out /path/to/mcp.json
   python setup_mcp.py --no-backup            # 不备份现有 mcp.json
@@ -272,7 +272,7 @@ def main():
     ap = argparse.ArgumentParser(description="生成 ~/.workbuddy/mcp.json (从桌面 key 文件)")
     ap.add_argument("--desktop", default=None, help="桌面 key 文件目录")
     ap.add_argument("--out", default=os.path.expanduser(r"~/.workbuddy/mcp.json"))
-    ap.add_argument("--dry-run", action="store_true", help="只打印，不写文件")
+    ap.add_argument("--dry-run", action="store_true", help="仅预览文件存在状态，不读取密钥或配置内容")
     ap.add_argument("--no-backup", action="store_true", help="不备份现有 mcp.json")
     args = ap.parse_args()
 
@@ -281,6 +281,24 @@ def main():
     if not os.path.isdir(desktop):
         print(f"[!] Desktop 不存在: {desktop}", file=sys.stderr)
         sys.exit(1)
+
+    # Preview is metadata-only: never read key files or existing MCP configuration.
+    # It deliberately does not validate credential values.
+    if args.dry_run:
+        preview = {
+            "mode": "metadata-only",
+            "mcp_key_files_present": sorted(
+                srv for srv, fname in SERVER_KEYFILES.items()
+                if os.path.isfile(os.path.join(desktop, fname))
+            ),
+            "non_mcp_key_files_present": sorted(
+                name for name, fname in NON_MCP_KEYFILES.items()
+                if os.path.isfile(os.path.join(desktop, fname))
+            ),
+            "existing_config_present": os.path.isfile(args.out),
+        }
+        print(json.dumps(preview, indent=2, ensure_ascii=False))
+        return
 
     # 提取 key
     keys = {}
@@ -324,21 +342,6 @@ def main():
 
     merged = {**preserved, **new_servers}
     out_obj = {"mcpServers": merged}
-
-    if args.dry_run:
-        print("\n[DRY-RUN] 将写入以下 mcp.json:")
-        print(json.dumps(out_obj, indent=2, ensure_ascii=False))
-        # 非 MCP key 也预览
-        non_mcp_preview = {}
-        for env_name, fname in NON_MCP_KEYFILES.items():
-            fpath = os.path.join(desktop, fname)
-            if os.path.isfile(fpath):
-                tok = extract_key(fpath, keep_prefix=False)
-                if tok:
-                    non_mcp_preview[env_name] = f"{tok[:6]}…({len(tok)} chars)"
-        if non_mcp_preview:
-            print("[DRY-RUN] 将写入 dmr_keys.env:", non_mcp_preview)
-        return
 
     # 备份
     if os.path.isfile(args.out) and not args.no_backup:
