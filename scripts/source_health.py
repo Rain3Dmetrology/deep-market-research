@@ -620,9 +620,21 @@ def main(argv=None):
                         help="path to sources.registry.yaml")
     parser.add_argument("--out", default="parity_report.json",
                         help="path to write the parity report JSON")
-    parser.add_argument("--exa-smoke", action="store_true",
-                        help="explicitly run one Exa Lite search (may incur usage charges)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--exa-smoke", action="store_true",
+                      help="explicitly run one Exa Lite search (may incur usage charges)")
+    mode.add_argument("--exa-preflight", action="store_true",
+                      help="check runtime injection only; no network or paid request")
     args = parser.parse_args(argv)
+    if args.exa_preflight:
+        if "BWS_ACCESS_TOKEN" in os.environ:
+            print("UNEXPECTED_VAULT_TOKEN")
+            return 1
+        if not os.environ.get("EXA_API_KEY", "").strip():
+            print("MISSING_CREDENTIAL")
+            return 2
+        print("EXA_PREFLIGHT_PASS")
+        return 0
     if args.exa_smoke:
         status, code = exa_smoke()
         print(status)

@@ -85,3 +85,34 @@ def test_cleanup_failure_redacted(fake, capsys):
     conn.close.side_effect = RuntimeError("synthetic-sensitive-marker")
     assert s.main(["--exa-smoke"]) == 1
     assert capsys.readouterr().out == "CONNECTION_CLEANUP_ERROR\n"
+
+
+@pytest.mark.parametrize("key,token,expected,code", [
+    ("synthetic-only", None, "EXA_PREFLIGHT_PASS", 0),
+    (None, None, "MISSING_CREDENTIAL", 2),
+    (" ", None, "MISSING_CREDENTIAL", 2),
+    ("synthetic-only", "synthetic-vault-token", "UNEXPECTED_VAULT_TOKEN", 1),
+    ("synthetic-only", "", "UNEXPECTED_VAULT_TOKEN", 1),
+])
+def test_preflight_has_no_network(monkeypatch, capsys, key, token, expected, code):
+    for name, value in (("EXA_API_KEY", key), ("BWS_ACCESS_TOKEN", token)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    block = Mock(side_effect=AssertionError("network not allowed"))
+    monkeypatch.setattr(s.http.client, "HTTPSConnection", block)
+    monkeypatch.setattr(s, "run_probe", block)
+    monkeypatch.setattr(s, "exa_smoke", block)
+    assert s.main(["--exa-preflight"]) == code
+    assert capsys.readouterr().out == expected + "\n"
+    block.assert_not_called()
+
+
+def test_preflight_and_paid_mode_are_exclusive(monkeypatch):
+    block = Mock(side_effect=AssertionError("network not allowed"))
+    monkeypatch.setattr(s, "exa_smoke", block)
+    with pytest.raises(SystemExit) as exc:
+        s.main(["--exa-preflight", "--exa-smoke"])
+    assert exc.value.code == 2
+    block.assert_not_called()
